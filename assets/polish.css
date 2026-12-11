@@ -1,7 +1,9 @@
 /* A quieter editorial layer over the original product direction. */
 :root { --polish-ease: cubic-bezier(.22,1,.36,1); }
 
-.nav { backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+/* the bar stays opaque (no backdrop-filter): a filter on the fixed header would become the
+   containing block for the mobile sheet's fixed descendants and squash it over the hero */
+.nav__logo { min-height: 44px; margin-block: -11px; }
 .nav__logo { letter-spacing: -.045em; font-weight: 650; }
 .hero h1 { letter-spacing: -.055em; text-wrap: balance; }
 .hero__lead { color: #404854; }
@@ -31,7 +33,7 @@
 .enquiry-panel__image img { width: 100%; height: 100%; object-fit: cover; }
 #contact .close__word { letter-spacing: -.06em; }
 @media (hover:hover) and (pointer:fine) { .range-option:hover .range-arrow { transform: translate(3px,-3px); } .enquiry-panel__image img, #power .card img { transition: transform .7s var(--polish-ease); } .enquiry-panel:hover .enquiry-panel__image img, #power .card:hover img { transform: scale(1.025); } }
-@media (max-width: 767px) { .enquiry-panel { grid-template-columns: 1fr; } .enquiry-panel__image { min-height: 220px; max-height: 280px; } .enquiry-panel__content { padding: 30px 24px; } .range-option { min-height: 78px; gap: 10px; } .range-copy .rows__name { font-size: 18px; } .range-copy > span + span { font-size: 13px; } .hero-caption { bottom: 14px; font-size: 9px; } }
+@media (max-width: 767px) { .enquiry-panel { grid-template-columns: 1fr; } .enquiry-panel__image { min-height: 220px; max-height: 280px; } .enquiry-panel__content { padding: 30px 0; } .range-option { min-height: 78px; gap: 10px; } .range-copy .rows__name { font-size: 18px; } .range-copy > span + span { font-size: 13px; } .hero-caption { bottom: 14px; font-size: 9px; } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .range-picker .frame__img:not([hidden]) { animation: none; } .range-arrow, .enquiry-panel__image img, #power .card img { transition: none !important; } }
 @media (max-width: 639px) {
   #range .range-picker .frame--fill { order: -1; min-height: 200px; max-height: 220px; }
@@ -46,7 +48,7 @@ body[data-contact-visible="true"] .actionbar { visibility: hidden; pointer-event
 }
 @keyframes hero-image-arrive { from { transform: scale(1.04); opacity: .8; } to { transform: scale(1); opacity: 1; } }
 @keyframes hero-caption-arrive { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
-.hero-caption span { background: rgba(4,10,19,.82); padding: 5px 7px; }
+.hero-caption span { background: rgba(4,10,19,.82); padding: 5px 0; }
 .range-option { scroll-margin-block: 100px; }
 .range-option:focus-visible { background: #dce1ed; box-shadow: inset 0 0 0 2px var(--p-accent); outline-offset: 0; }
 #specs .rows > li { padding-block: 10px; }
@@ -66,4 +68,15 @@ body[data-contact-visible="true"] .actionbar { visibility: hidden; pointer-event
   .nav__bar .nav__toggle { margin-left: auto !important; }
   #range .wrap { display: flex; flex-direction: column; gap: 56px; }
   #range .group > .range-picker { flex: none; min-height: 0; }
+  .eyebrow { transform: none; }
+  .hero-caption span:last-child { display: none; }
+  .hero-caption span:first-child { white-space: nowrap; }
+  .closing__links .nav__logo { display: none; }
 }
+/* mobile-native baseline (mobile-native skill): no tap flash, instant taps, no selection on controls */
+html { -webkit-tap-highlight-color: transparent; }
+button, a, [role="button"] { touch-action: manipulation; }
+button, [role="button"] { user-select: none; -webkit-user-select: none; }
+input, textarea, select { font-size: 16px; }
+@media (max-width: 1023px) { .nav.is-open .nav__links { overscroll-behavior: contain; } }
+
