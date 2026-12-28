@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="assets/polish.css">
 <script>document.documentElement.className='js'</script>
 <script defer src="assets/anchors.js"></script>
+<script defer src="assets/daylight.js"></script>
 <script defer src="assets/polish.js"></script>
 </head>
 <body>
@@ -27,6 +28,9 @@
     <svg viewBox="0 0 200 224" aria-hidden="true"><use href="#mark"/></svg>
     <span>Sanjeev Aggarwal<br>&amp; Sons</span>
   </a>
+  <nav class="shelf" aria-label="Products"><i class="shelf__cut" aria-hidden="true"></i>
+    <a href="#rickshaw">E-rickshaws</a><a href="#parts">Spare parts</a><a href="#loader">Loaders</a><a href="#solar">Solar</a><a href="#backup">Backup</a><a href="#water">Heaters</a>
+  </nav>
   <div class="nav__end">
     <a class="nav__visit" href="#visit">Visit the shop</a>
     <a class="btn btn--ink" href="#phones" data-call><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-call"/></svg>Call</a>
@@ -245,19 +249,19 @@
     </div>
     <div class="slip-row">
       <div class="slip" id="slip" aria-labelledby="slip-h">
-        <div class="slip__paper">
+        <div class="slip__paper" data-slip>
           <svg class="slip__mark" viewBox="0 0 200 224" aria-hidden="true"><use href="#mark"/></svg>
           <h3 id="slip-h">Your slip</h3>
-          <p class="slip__none" id="slipnone">Nothing here yet. Add products as you browse, then read this out when you call.</p>
-          <ul id="slipitems"></ul>
-          <div class="slip__pick" id="slippick"></div>
+          <p class="slip__none" id="slipnone" data-s="slipnone">Nothing here yet. Add products as you browse, then read this out when you call.</p>
+          <ul id="slipitems" data-s="slipitems"></ul>
+          <div class="slip__pick" id="slippick" data-s="slippick"></div>
           <p class="slip__call">Call either number and read it out</p>
           <ul class="phones phones--slip">
             <li><a href="tel:+918054641724"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-call"/></svg><span>Shop</span>80546 41724</a></li>
             <li><a href="tel:+919878117282"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-call"/></svg><span>Anmol</span>98781 17282</a></li>
           </ul>
-          <div class="row"><button class="btn btn--line" type="button" id="copy">Copy slip</button><a class="btn btn--text" href="https://www.instagram.com/sanjeevaggarwalandsons/">Send on Instagram</a></div>
-          <p class="small" id="copied" role="status"></p>
+          <div class="row"><button class="btn btn--line" type="button" id="copy" data-s="copy">Copy slip</button><a class="btn btn--text" href="https://www.instagram.com/sanjeevaggarwalandsons/">Send on Instagram</a></div>
+          <p class="small" id="copied" data-s="copied" role="status"></p>
         </div>
       </div>
       <div class="review"><p>Bought something from the shop?</p><a class="btn btn--line" href="https://search.google.com/local/writereview?placeid=ChIJU92E_AnpGTkR76kxBDNnY_Y">Write a review on Google</a></div>
@@ -276,15 +280,27 @@
   <p class="shut"><b>Monday to Saturday, 9 am to 6 pm</b><span>Closed on Sunday</span></p>
 </div></dialog>
 
-<nav class="dock" aria-label="Products">
-  <a href="#rickshaw"><img src="assets/img/t-rickshaw.webp" width="112" height="112" alt="">Rickshaw</a>
-  <a href="#parts"><img src="assets/img/t-parts.webp" width="112" height="112" alt="">Parts</a>
-  <a href="#loader"><img src="assets/img/t-loader.webp" width="112" height="112" alt="">Loader</a>
-  <a href="#solar"><img src="assets/img/t-solar.webp" width="112" height="112" alt="">Solar</a>
-  <a href="#backup"><img src="assets/img/t-backup.webp" width="112" height="112" alt="">Backup</a>
-  <a href="#water"><img src="assets/img/t-water.webp" width="112" height="112" alt="">Heater</a>
-  <a href="#visit" class="dock__slip" data-visit><span class="paper" aria-hidden="true"><i id="count">0</i></span>My slip</a>
-</nav>
+<!-- the slip: a paper at the edge of the screen. It drops when something is added and opens with the phone numbers -->
+<a class="tab" href="#slip" id="tab"><b>My slip</b><i id="count">0</i></a>
+<a class="note" href="#slip" id="note" tabindex="-1" aria-hidden="true"><b>On your slip</b><span></span></a>
+<p class="sr" id="said" role="status"></p>
+<dialog class="pad" id="pad" aria-label="My slip"></dialog>
+
+<!-- phones and tablets: one block that says where you are and opens every product -->
+<button class="here" type="button" id="here" aria-haspopup="dialog"><span class="hex"><img src="assets/img/t-rickshaw.webp" width="192" height="192" alt=""></span><b>Products</b><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15l7-7 7 7" fill="none" stroke="currentColor" stroke-width="3"/></svg></button>
+<dialog class="comb" id="comb" aria-label="Products">
+  <ul>
+    <li style="--c:#f5b921"><a href="#rickshaw"><img src="assets/img/t-rickshaw.webp" width="192" height="192" alt="" loading="lazy">E-rickshaws</a></li>
+    <li style="--c:#c3b1f5"><a href="#parts"><img src="assets/img/t-parts.webp" width="192" height="192" alt="" loading="lazy">Spare parts</a></li>
+    <li style="--c:#a5dcd6"><a href="#loader"><img src="assets/img/t-loader.webp" width="192" height="192" alt="" loading="lazy">Loaders</a></li>
+    <li style="--c:#fff6e3" class="comb__shop"><a href="#visit"><svg viewBox="0 0 200 224" aria-hidden="true"><use href="#mark"/></svg>The shop</a></li>
+    <li style="--c:#ff7a3c"><a href="#solar"><img src="assets/img/t-solar.webp" width="192" height="192" alt="" loading="lazy">Solar</a></li>
+    <li style="--c:#3a43a6" class="comb__night"><a href="#backup"><img src="assets/img/t-backup.webp" width="192" height="192" alt="" loading="lazy">Backup</a></li>
+    <li style="--c:#f6b3b4"><a href="#water"><img src="assets/img/t-water.webp" width="192" height="192" alt="" loading="lazy">Heaters</a></li>
+  </ul>
+  <button class="comb__x" type="button">Close</button>
+</dialog>
+<div class="wipe" aria-hidden="true"></div>
 
 <svg width="0" height="0" class="defs" aria-hidden="true">
   <symbol id="mark" viewBox="0 0 200 224"><g id="cube">

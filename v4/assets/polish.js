@@ -12,50 +12,66 @@
 
   /* ---------- picture sequences ---------- */
   const COUNT = { day: 40, rick: 72, loader: 72, parts: 36, solar: 40, power: 24, heater: 24 };
+  /* Every frame is fetched once and kept packed. Only the few around the one on screen are unpacked, ahead of time and off the main thread,
+     so scrolling never waits for a picture and memory stays small. */
+  const local = location.protocol === 'file:', KEEP = wide.matches ? 22 : 12;
+  const SEEN = { rick: [42, 50], loader: [42, 50] };      // first frame scrolled past on wide and on small screens
   class Seq {
     constructor(c) {
       this.c = c; this.name = c.dataset.seq; this.n = COUNT[this.name]; this.x = c.getContext('2d');
-      this.dir = this.name === 'rick' ? 'rick-teal' : this.name; this.sets = {}; this.f = 0; this.drawn = ''; this.live = false;
+      this.dir = this.name === 'rick' ? 'rick-teal' : this.name; this.sets = {}; this.f = 0; this.drawn = ''; this.live = false; this.way = 1;
       this.loop = 'turn' in c.dataset; this.fit();
     }
     fit() {
-      const w = Math.round((this.c.clientWidth || 400) * Math.min(devicePixelRatio || 1, 2));
-      this.size = !saver && w > 700 ? 'l' : 's'; const px = Math.min(w, 1400);
+      if (this.light) { this.light.fit((this.light.view.clientWidth || 400) * Math.min(devicePixelRatio || 1, 2)); return; }
+      const w = Math.round((this.c.clientWidth || 400) * Math.min(devicePixelRatio || 1, 2)), top = { s: 620, m: 840, l: 1400 };
+      const size = saver ? 's' : this.name === 'day' ? (w > 700 ? 'l' : 's') : w > 900 && wide.matches ? 'l' : 'm', px = Math.min(w, top[size]);
+      if (size !== this.size) { this.size = size; for (const k in this.sets) this.drop(this.sets[k]); this.sets = {}; if (this.live) { this.live = false; this.load(); } }
       if (px && this.c.width !== px) { this.c.width = this.c.height = px; this.drawn = ''; }
     }
-    get set() { return this.sets[this.dir] || (this.sets[this.dir] = { im: [], q: null, busy: 0 }); }
-    load(all = wide.matches) {            // phones fetch every second frame, and the rest only once somebody starts turning the model
+    poster() { this.live = true; const s = this.set; s.q = []; const i = Math.round(this.f / 2) * 2; const im = new Image(); im.src = `assets/seq/${this.dir}/${this.size}/${String(i).padStart(3, '0')}.webp`; im.decode().then(() => { if (!this.light) { s.raw[i] = im; this.ready(); } }, () => {}); }
+    drop(s) { s.gone = true; s.bm.forEach((b) => b.close && b.close()); s.bm.clear(); }
+    get set() { return this.sets[this.dir] || (this.sets[this.dir] = { raw: [], bm: new Map(), q: null, busy: 0, work: 0 }); }
+    load(all = false) {                    // coarse frames first. Phones take every second one; the far side of a model waits until somebody turns it
       this.live = true; const s = this.set; if (s.q && (s.all || !all)) return; s.all = all;
-      const seen = new Set(Object.keys(s.im).map(Number)); s.q = [];
-      const first = Math.round(this.f / 2) * 2 % this.n; if (!seen.has(first)) s.q.push(first); seen.add(first);
-      for (const step of all ? [12, 6, 3, 1] : [12, 6, 2]) for (let i = 0; i < this.n; i += step) if (!seen.has(i)) { seen.add(i); s.q.push(i); }
-      const dir = this.dir, size = this.size;
+      const seen = new Set(Object.keys(s.raw).map(Number)), R = all ? null : SEEN[this.name], every = all || wide.matches ? 1 : 2; s.q = [];
+      const add = (i) => { i = ((i % this.n) + this.n) % this.n; if (!seen.has(i)) { seen.add(i); s.q.push(i); } };
+      add(Math.round(this.f / 2) * 2); const lo = R ? R[wide.matches ? 0 : 1] : 0, hi = R ? lo + 44 : this.n - 1;
+      for (const step of [12, 6, every]) for (let i = lo; i <= hi; i += step) add(i);
+      const url = (i) => `assets/seq/${this.dir}/${this.size}/${String(i).padStart(3, '0')}.webp`;
       const next = () => {
-        while (s.busy < 6 && s.q.length) {
-          const i = s.q.shift(), im = new Image(); s.busy++; im.decoding = 'async';
-          im.src = `assets/seq/${dir}/${size}/${String(i).padStart(3, '0')}.webp`;
-          const end = (ok) => { s.busy--; if (ok) { s.im[i] = im; this.drawn = ''; wake(); } next(); };
-          (im.decode ? im.decode() : new Promise((r, j) => { im.onload = r; im.onerror = j; })).then(() => end(true), () => end(im.complete && im.naturalWidth > 0));
+        while (!s.gone && s.busy < 6 && s.q.length) {
+          const i = s.q.shift(); s.busy++;
+          const end = (r) => { s.busy--; if (r && !s.gone) { s.raw[i] = r; this.ready(); } next(); };
+          if (local) { const im = new Image(); im.src = url(i); im.decode().then(() => end(im), () => end()); }
+          else fetch(url(i)).then((r) => (r.ok ? r.blob() : null)).then(end, () => end());
         }
       };
       next();
     }
-    near(i) {
-      const im = this.set.im;
-      for (let d = 0; d <= this.n; d++) for (const j of [i - d, i + d]) { const k = this.loop ? ((j % this.n) + this.n) % this.n : j; if (im[k]) return k; }
-      return -1;
+    gap(i) { const d = Math.abs(i - this.f); return this.loop ? Math.min(d, this.n - d) : d; }
+    ready() {                              // unpack what is about to be shown: nearest first, leaning the way we are moving
+      const s = this.set; if (s.work >= 2) return; const ahead = this.f + this.way * 3; let best = -1, near = KEEP / 2 * (wide.matches ? 1 : 2);
+      for (const k in s.raw) { const i = +k; if (s.bm.has(i) || s.raw[k] === 0) continue; let d = Math.abs(i - ahead); if (this.loop) d = Math.min(d, this.n - d); if (this.gap(i) < 1) d = -1; if (d < near) { near = d; best = i; } }
+      if (best < 0) return; s.work++; const raw = s.raw[best]; s.bm.set(best, null);
+      createImageBitmap(raw).then((b) => {
+        s.work--; if (s.gone) return b.close(); s.bm.set(best, b);
+        while (s.bm.size > KEEP + 4) { let far = -1, d = -1; s.bm.forEach((v, i) => { if (v && this.gap(i) > d) { d = this.gap(i); far = i; } }); if (far < 0 || far === best) break; s.bm.get(far).close(); s.bm.delete(far); }
+        if (this.set === s) { wake(); this.ready(); }
+      }, () => { s.work--; s.bm.delete(best); delete s.raw[best]; });
     }
+    shown() { return this.light || [...this.set.bm.values()].some(Boolean); }
     draw(f) {
-      this.f = this.loop ? ((f % this.n) + this.n) % this.n : clamp(f, 0, this.n - 1);
-      if (!this.live) return;
-      const im = this.set.im; let k = this.near(Math.round(this.f)), up = -1, mix = 0; if (k < 0) return;
-      if (this.name === 'day') {          // blend the two nearest frames so the light changes without steps
-        let lo = Math.floor(this.f), hi = Math.ceil(this.f); while (lo >= 0 && !im[lo]) lo--; while (hi < this.n && !im[hi]) hi++;
-        if (im[lo] && im[hi]) { k = lo; up = hi; mix = hi > lo ? Math.round((this.f - lo) / (hi - lo) * 14) / 14 : 0; }
+      if (this.light) { this.f = f; this.light.draw(hour); return; }
+      f = this.loop ? ((f % this.n) + this.n) % this.n : clamp(f, 0, this.n - 1); if (f !== this.f) { let d = f - this.f; if (this.loop && Math.abs(d) > this.n / 2) d = -d; this.way = d < 0 ? -1 : 1; } this.f = f;
+      if (!this.live) return; const s = this.set; this.ready();
+      let k = -1, up = -1, mix = 0, d = 1e9; s.bm.forEach((b, i) => { if (b && this.gap(i) < d) { d = this.gap(i); k = i; } }); if (k < 0) return;
+      if (this.name === 'day') {           // only when the live light cannot run: blend the two nearest pictures
+        let lo = -1, hi = 99; s.bm.forEach((b, i) => { if (!b) return; if (i <= f && i > lo) lo = i; if (i >= f && i < hi) hi = i; }); if (lo >= 0 && hi < 99) { k = lo; up = hi; mix = hi > lo ? (f - lo) / (hi - lo) : 0; }
       }
-      const key = `${this.dir}${k}|${up}|${mix}`; if (key === this.drawn) return; this.drawn = key;
-      const w = this.c.width, x = this.x; x.clearRect(0, 0, w, w); x.globalAlpha = 1; x.drawImage(this.set.im[k], 0, 0, w, w);
-      if (mix) { x.globalAlpha = mix; x.drawImage(im[up], 0, 0, w, w); x.globalAlpha = 1; }
+      const key = `${this.dir}${k}|${up}|${mix.toFixed(3)}`; if (key === this.drawn) return; this.drawn = key;
+      const w = this.c.width, x = this.x; x.globalCompositeOperation = 'copy'; x.globalAlpha = 1; x.drawImage(s.bm.get(k), 0, 0, w, w); x.globalCompositeOperation = 'source-over';
+      if (mix) { x.globalAlpha = mix; x.drawImage(s.bm.get(up), 0, 0, w, w); x.globalAlpha = 1; }
     }
   }
   const seqs = {}; $$('canvas.seq').forEach((c) => { seqs[c.dataset.seq] = new Seq(c); });
@@ -97,6 +113,18 @@
   });
   let intro = 0;
 
+  /* the live shadow (daylight.js). The page opens on one ready-made picture; if a device cannot run the live light, the full set of pictures loads instead */
+  function lightUp() {
+    const s = seqs.day, frames = () => { s.light = null; s.c.hidden = false; s.fit(); s.set.q = null; s.load(); if (intro === Infinity) intro = performance.now() + 500; wake(); };
+    if (saver || !window.Daylight) return frames();
+    s.poster(); const c = document.createElement('canvas'), px = s.c.clientWidth * Math.min(devicePixelRatio || 1, 2); c.className = 'seq';
+    Daylight(c, 'assets/day/', { size: px > 960 ? 'l' : 's', px, first: intro ? [H0, 10.6] : [10, 11], onmore: wake, onlost: () => { c.remove(); frames(); } }).then((d) => {
+      d.draw(hour); requestAnimationFrame(() => { for (const a of ['role', 'aria-label']) c.setAttribute(a, s.c.getAttribute(a)); s.c.after(c); s.c.hidden = true; s.light = d; d.view = c; s.drop(s.set); if (intro === Infinity) intro = performance.now() + 250; wake(); });
+    }, frames);
+  }
+  let slow = 0, seen = 0;                  // a chip that cannot keep up gets a smaller canvas, once
+  const pace = (dt) => { const d = seqs.day.light; if (!d || d.small) return; seen++; if (dt > 24) slow++; if (seen >= 40) { if (slow > 20) d.lower(); seen = slow = 0; } };
+
   /* labels standing on the model */
   const DROP = { solar: 34, rickshaw: 56, power: 34, loader: 34, heater: 40 };
   function laySpots() {
@@ -118,11 +146,13 @@
     }
     return ch;
   });
-  let current = hero, vh = innerHeight;
+  let current = hero, vh = innerHeight, slipTop = 1e9;
   function measure() {
     vh = innerHeight; const y = scrollY; for (const c of chapters) { const r = c.el.getBoundingClientRect(); c.top = r.top + y; c.h = r.height; if (c.view) { const v = c.view.getBoundingClientRect(); c.vt = v.top + y; c.vh = v.height; } }
+    slipTop = $('#slip').getBoundingClientRect().top + y;
     for (const k in seqs) seqs[k].fit(); layArc(); laySpots(); setHour(hour);
   }
+  const STEP = wide.matches ? 1.5 : 3;      // stretching a heading is a layout, so it moves in small steps and not on every frame
   const FRAMES = { rick: (p) => (wide.matches ? 42 : 50) + p * 44, loader: (p) => (wide.matches ? 42 : 50) + p * 44, parts: (p) => clamp((p - .06) / .74) * 35, solar: (p) => clamp((p - .05) / .6) * 39, power: (p) => p * 23, heater: (p) => p * 23 };
   function lines(c) {
     if (!wide.matches) return;
@@ -147,8 +177,8 @@
     raf = 0; const dt = Math.min(50, now - last || 16); last = now; let busy = false;
     const y = scrollY, k = calm.matches ? 1 : 1 - Math.exp(-dt / 90);
     if (y < vh * 1.4) {
-      if (intro) { const t = clamp((now - intro) / 2600); goal = lerp(H0, 10.5, t < .5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2); if (t >= 1) intro = 0; busy = true; }
-      if (Math.abs(goal - hour) > .004) { setHour(lerp(hour, goal, intro ? 1 : k)); busy = true; } else if (hour !== goal) setHour(goal); else seqs.day.draw((hour - H0) / (H1 - H0) * 39);
+      if (intro && intro !== Infinity) { const t = clamp((now - intro) / 2600); goal = lerp(H0, 10.5, t < .5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2); if (t >= 1) intro = 0; busy = true; }
+      if (Math.abs(goal - hour) > .004) { setHour(lerp(hour, goal, intro ? 1 : k)); busy = true; pace(dt); } else if (hour !== goal) setHour(goal); else seqs.day.draw((hour - H0) / (H1 - H0) * 39);
     }
     let now2 = hero;
     for (const c of chapters) {
@@ -156,7 +186,7 @@
       if (top < vh * .5) now2 = c.el;
       const on = top < vh && top + c.h > 0; if (!on) continue;
       const rise = calm.matches ? 1 : clamp(top / vh), kk = rise.toFixed(4);
-      if (c.kk !== kk) { c.el.style.setProperty('--k', c.kk = kk); if (c.h2) c.h2.style.setProperty('--w', calm.matches ? '112%' : lerp(76, 125, ease(clamp((1 - rise) * 1.15 - .15))).toFixed(1) + '%'); }
+      if (c.kk !== kk) { c.el.style.setProperty('--k', c.kk = kk); if (c.h2) c.h2.style.setProperty('--w', calm.matches ? '112%' : Math.round(lerp(76, 125, ease(clamp((1 - rise) * 1.15 - .15))) / STEP) * STEP + '%'); }
       if (!c.seq) continue;
       c.p = pin.matches && c.el.classList.contains('ch--pin') ? clamp((y - c.top + vh * .35) / (c.h - vh * 1.65)) : clamp((y + vh - c.vt) / (vh + c.vh));
       if (calm.matches) c.p = c.seq.name === 'solar' || c.seq.name === 'parts' ? .82 : .1;
@@ -168,15 +198,44 @@
       if (c.tags) tags(c);
     }
     hero.style.visibility = y > vh * 1.2 ? 'hidden' : '';
-    dock.toggleAttribute('data-away', y < vh * .55);
+    root.toggleAttribute('data-home', y < vh * .55); root.toggleAttribute('data-end', y > slipTop - vh * .7);
     if (now2 !== current) { current = now2; mark(); }
     if (busy) wake();
   }
-  const dock = $('.dock');
+  /* ---------- finding a product ---------- */
+  const shelf = $('.shelf'), cutout = $('.shelf__cut'), here = $('#here'), comb = $('#comb'), wipe = $('.wipe'), tab = $('#tab'), names = {};
+  $$('a', shelf).forEach((a) => { names[a.hash.slice(1)] = a.textContent; });
   function mark() {
-    $$('a', dock).forEach((a) => { if (a.hash === '#' + current.id) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); });
-    theme.content = current === hero ? ramp(SKY, hour) : current.style.getPropertyValue('--bg').trim();
+    const id = current.id, bg = current.style.getPropertyValue('--bg').trim(), known = names[id];
+    $$('.shelf a, .comb a').forEach((a) => { if (a.hash === '#' + id) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); });
+    theme.content = current === hero ? ramp(SKY, hour) : bg;
+    if (known) { const a = $('.shelf a[aria-current]'), first = !('on' in shelf.dataset); if (first) cutout.style.transition = 'opacity .25s'; cutout.style.cssText += `;--c:${bg};width:${a.offsetWidth}px;transform:translateX(${a.offsetLeft}px)`; if (first) { void cutout.offsetWidth; cutout.style.transition = ''; } shelf.dataset.on = id === 'backup' ? 'night' : 'day'; $('img', here).src = $(`.comb a[href="#${id}"] img`).getAttribute('src'); here.style.setProperty('--c', id === 'backup' ? '#3a43a6' : bg); } else delete shelf.dataset.on;
+    $('b', here).textContent = known || 'Products'; $('.hex', here).hidden = !known;
   }
+  /* where each pinned section tells its story, so a jump lands on the full picture and not on an empty start */
+  const LAND = { rickshaw: .6, parts: .78, loader: .4, solar: .66 };
+  let going = 0;
+  function go(id) {
+    const c = chapters.find((x) => x.el.id === id), el = c ? c.el : id === 'top' ? hero : $('#' + id); if (!el) return; measure();
+    const pinned = c && pin.matches && c.el.classList.contains('ch--pin'), p = pinned ? LAND[id] : 0;
+    const y = id === 'top' ? 0 : pinned ? c.top - vh * .35 + p * (c.h - vh * 1.65) : c ? c.top : el.getBoundingClientRect().top + scrollY - 90;
+    const land = () => { scrollTo({ top: y, behavior: 'instant' }); if (c) c.s = calm.matches ? c.s : Math.max(0, p - .5); el.tabIndex = -1; el.focus({ preventScroll: true }); wake(); };
+    if (location.hash !== '#' + id) history.pushState(null, '', id === 'top' ? location.pathname + location.search : '#' + id);
+    if (calm.matches || !wipe.animate) return land();
+    if (Math.abs(y - scrollY) < vh * .6) return scrollTo({ top: y, behavior: 'smooth' });
+    if (c && c.seq) { c.seq.f = FRAMES[c.seq.name](pinned ? p : .3); c.seq.fit(); c.seq.load(); }
+    const mine = ++going; wipe.getAnimations().forEach((x) => x.cancel()); wipe.style.cssText = `background:${c ? c.el.style.getPropertyValue('--bg') : id === 'top' ? hero.style.getPropertyValue('--sky') : '#0b6675'};visibility:visible`;
+    wipe.animate([{ transform: 'translateY(101%)' }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.5,0,.1,1)', fill: 'forwards' }).finished.then(async () => {
+      if (mine !== going) return; land();
+      if (c && c.seq) for (let i = 0; i < 14 && !c.seq.shown(); i++) await new Promise((r) => setTimeout(r, 40));
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); if (mine !== going) return;
+      wipe.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, easing: 'ease-out', fill: 'forwards' }).finished.then(() => { if (mine === going) { wipe.style.visibility = 'hidden'; wipe.getAnimations().forEach((x) => x.cancel()); } }, () => {});
+    }, () => {});
+  }
+  const JUMP = new Set(['top', 'visit', 'figures', ...Object.keys(names)]);
+  document.addEventListener('click', (e) => { const a = e.target.closest('a[href^="#"]'); if (!a || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || !JUMP.has(a.hash.slice(1))) return; e.preventDefault(); if (comb.open) comb.close(); go(a.hash.slice(1)); });
+  here.addEventListener('click', () => { comb.showModal(); (($('a[aria-current]', comb)) || $('a', comb)).focus({ preventScroll: true }); });
+  comb.addEventListener('click', (e) => { if (!e.target.closest('a')) comb.close(); });
 
   /* turn a model by hand */
   for (const c of chapters) {
@@ -196,7 +255,8 @@
   const near = new IntersectionObserver((es) => es.forEach((e) => {
     if (!e.isIntersecting) return; near.unobserve(e.target);
     $$('canvas.seq', e.target).forEach((c) => { seqs[c.dataset.seq].fit(); seqs[c.dataset.seq].load(); if (wide.matches) wake(); });
-    $$('img[data-shot]', e.target).forEach((im) => { im.src = 'assets/seq/' + im.dataset.shot.replace('$', !saver && im.clientWidth * Math.min(devicePixelRatio, 2) > 760 ? 'l' : 's'); });
+    let turn = Promise.resolve();          // unpacked one at a time, before they are on screen
+    $$('img[data-shot]', e.target).forEach((im) => { const w = im.clientWidth * Math.min(devicePixelRatio, 2); im.decoding = 'async'; im.src = 'assets/seq/' + im.dataset.shot.replace('$', saver || w < 640 ? 's' : w < 900 ? 'm' : 'l'); turn = turn.then(() => im.decode()).catch(() => {}); });
   }), { rootMargin: '140% 0px' });
   $$('.ch').forEach((c) => near.observe(c));
 
@@ -236,8 +296,8 @@
   hours.addEventListener('input', () => calc());
   function calc() {
     const h = +hours.value, w = LOADS.reduce((s, l, i) => s + l[2] * n[i], 0), u = w * h / 1000, need = u / BATT, hs = h === 1 ? '1 hour' : `${h} hours`;
-    hours.style.setProperty('--fill', `${(h - 1) / 7 * 100}%`); $('#hoursout').textContent = hs; $('#watts').textContent = `${w} W`; $('#units').textContent = u.toFixed(u < 10 ? 2 : 1).replace(/\.?0+$/, '') || '0'; $('#unitline').textContent = `units (kWh) over ${hs}`;
-    const c = Math.max(1, Math.min(6, Math.ceil(need))); $('#cells').innerHTML = Array.from({ length: c }, (_, i) => `<i style="--f:${clamp(need - i) * 100}%"></i>`).join('');
+    hours.parentNode.style.setProperty('--fill', (h - 1) / 7); $('#hoursout').textContent = hs; $('#watts').textContent = `${w} W`; $('#units').textContent = u.toFixed(u < 10 ? 2 : 1).replace(/\.?0+$/, '') || '0'; $('#unitline').textContent = `units (kWh) over ${hs}`;
+    const c = Math.max(1, Math.min(6, Math.ceil(need))); const box = $('#cells'); while (box.children.length > c) box.lastChild.remove(); while (box.children.length < c) box.append(document.createElement('i')); [...box.children].forEach((e, i) => e.style.setProperty('--f', clamp(need - i)));
     $('#batt').textContent = !w ? 'Add an appliance to see how much battery it uses.' : `${need < 1 ? `About ${Math.max(1, Math.round(need * 100))}% of the usable charge in one 150 Ah battery` : `More than ${need >= 2 ? Math.floor(need) + ' batteries' : 'one battery'} of 150 Ah can give`}, before inverter losses. The shop will size it properly.`;
     slip.load = w ? `Backup for ${LOADS.map((l, i) => n[i] ? `${n[i]} ${n[i] === 1 ? l[0].replace(/^[CTF]/, (x) => x.toLowerCase()) : l[1]}` : '').filter(Boolean).join(', ')} (${w} W) for ${hs}` : 'Inverter and battery backup';
     write();
@@ -246,29 +306,44 @@
   /* ---------- slip ---------- */
   const ITEMS = { rickshaw: 'Passenger e-rickshaw', parts: 'Spare parts', loader: 'Cargo e-loader', solar: 'Solar panels', backup: 'Inverter and battery', water: 'Water heater' };
   const text = (k) => k === 'rickshaw' ? `Passenger e-rickshaw, ${slip.paint}` : k === 'parts' ? (slip.parts.length ? `Spare parts: ${slip.parts.join(', ')}` : 'Spare parts for an e-rickshaw') : k === 'backup' ? slip.load : k === 'water' ? `Water heater for ${slip.people} people` : ITEMS[k];
-  function toggle(k, v = !slip.on.includes(k)) { slip.on = slip.on.filter((x) => x !== k); if (v) slip.on.push(k); else if (k === 'parts') slip.parts = []; fresh = v ? k : ''; write(); if (v) { const p = $('.dock .paper'); p.classList.remove('bump'); void p.offsetWidth; p.classList.add('bump'); } }
-  let fresh = '';
+  let fresh = '', noteT = 0;
+  const pad = $('#pad'), note = $('#note'), page = $('#slip .slip__paper');
+  { const twin = page.cloneNode(true), x = document.createElement('button'); $$('[id]', twin).forEach((e) => e.removeAttribute('id')); x.type = 'button'; x.className = 'pad__x'; x.textContent = '×'; x.setAttribute('aria-label', 'Close'); x.addEventListener('click', () => pad.close()); $('h3', twin).textContent = 'My slip'; pad.append(x, twin); }
+  const papers = [page, $('[data-slip]', pad)], part = (r, s) => $(`[data-s="${s}"]`, r);
+  function toggle(k, v = !slip.on.includes(k)) { slip.on = slip.on.filter((x) => x !== k); if (v) slip.on.push(k); else if (k === 'parts') slip.parts = []; fresh = v ? k : ''; write(); }
+  /* the paper comes out, the line is written on it, and it goes back */
+  function show(k) {
+    $('#said').textContent = `On your slip: ${text(k)}`; if (pad.open || root.hasAttribute('data-end')) return;
+    clearTimeout(noteT); $('span', note).textContent = text(k); note.removeAttribute('data-out'); void note.offsetWidth; note.dataset.out = ''; tab.dataset.under = '';
+    noteT = setTimeout(() => { note.removeAttribute('data-out'); tab.removeAttribute('data-under'); }, 2300);
+  }
   function write() {
-    const box = $('#slipitems'), pick = $('#slippick'); box.textContent = ''; pick.textContent = '';
-    for (const k of slip.on) {
-      const li = document.createElement('li'), s = document.createElement('span'), b = document.createElement('button'); s.textContent = text(k); b.type = 'button'; b.textContent = '×'; b.setAttribute('aria-label', `Remove ${ITEMS[k]}`);
-      b.addEventListener('click', () => { toggle(k, false); const f = $('#slipitems button') || $('#slippick button'); if (f) f.focus({ preventScroll: true }); }); li.append(s, b); if (k === fresh) li.className = 'in'; box.append(li);
+    const n = slip.on.length;
+    for (const r of papers) {
+      const box = part(r, 'slipitems'), pick = part(r, 'slippick'); box.textContent = ''; pick.textContent = '';
+      for (const k of slip.on) {
+        const li = document.createElement('li'), s = document.createElement('span'), b = document.createElement('button'); s.textContent = text(k); b.type = 'button'; b.textContent = '×'; b.setAttribute('aria-label', `Remove ${ITEMS[k]}`);
+        b.addEventListener('click', () => { toggle(k, false); const f = $('button', box) || $('button', pick); if (f) f.focus({ preventScroll: true }); }); li.append(s, b); if (k === fresh) li.className = 'in'; box.append(li);
+      }
+      for (const k in ITEMS) if (!slip.on.includes(k)) { const b = document.createElement('button'); b.type = 'button'; b.textContent = `+ ${ITEMS[k]}`; b.addEventListener('click', () => { toggle(k, true); const f = $('button', pick) || part(r, 'copy'); f.focus({ preventScroll: true }); }); pick.append(b); }
+      part(r, 'slipnone').hidden = n > 0; part(r, 'copy').disabled = !n; part(r, 'copied').textContent = '';
     }
-    for (const k in ITEMS) if (!slip.on.includes(k)) { const b = document.createElement('button'); b.type = 'button'; b.textContent = `+ ${ITEMS[k]}`; b.addEventListener('click', () => { toggle(k, true); const f = $('#slippick button') || $('#copy'); f.focus({ preventScroll: true }); }); pick.append(b); }
-    fresh = ''; $('#slipnone').hidden = slip.on.length > 0; $('#copy').disabled = !slip.on.length; $('#copied').textContent = ''; $('#count').textContent = slip.on.length;
+    fresh = ''; $('#count').textContent = n; tab.setAttribute('aria-label', `My slip, ${n} ${n === 1 ? 'item' : 'items'}`); root.toggleAttribute('data-kept', n > 0);
     $$('.add').forEach((b) => { const yes = slip.on.includes(b.dataset.add); b.dataset.label ||= b.textContent; b.setAttribute('aria-pressed', yes); b.textContent = yes ? 'On your slip' : b.dataset.label; });
     $$('[data-part]').forEach((b) => b.setAttribute('aria-pressed', slip.parts.includes(b.dataset.part))); store.set(slip);
   }
-  $$('.add').forEach((b) => b.addEventListener('click', () => toggle(b.dataset.add)));
+  if (pad.showModal) [tab, note].forEach((a) => { a.setAttribute('role', 'button'); a.addEventListener('click', (e) => { e.preventDefault(); clearTimeout(noteT); pad.showModal(); note.removeAttribute('data-out'); tab.removeAttribute('data-under'); }); a.addEventListener('keydown', (e) => { if (e.key === ' ') { e.preventDefault(); a.click(); } }); });
+  pad.addEventListener('click', (e) => { if (e.target === pad) pad.close(); });
+  $$('.add').forEach((b) => b.addEventListener('click', () => { toggle(b.dataset.add); if (slip.on.includes(b.dataset.add)) show(b.dataset.add); }));
   $$('[data-part]').forEach((b) => b.addEventListener('click', () => {
     const p = b.dataset.part, had = slip.parts.includes(p); slip.parts = had ? slip.parts.filter((x) => x !== p) : [...slip.parts, p];
-    if (slip.parts.length) toggle('parts', true); else toggle('parts', false);
+    toggle('parts', slip.parts.length > 0); if (!had) show('parts');
   }));
-  $('#copy').addEventListener('click', async () => {
+  papers.forEach((r) => part(r, 'copy').addEventListener('click', async () => {
     const t = `Enquiry for Sanjeev Aggarwal & Sons\n${slip.on.map((k) => '- ' + text(k)).join('\n')}`; let ok = false;
-    try { await navigator.clipboard.writeText(t); ok = true; } catch { const a = document.createElement('textarea'); a.value = t; a.style.cssText = 'position:fixed;opacity:0'; document.body.append(a); a.select(); try { ok = document.execCommand('copy'); } catch { ok = false; } a.remove(); }
-    $('#copied').textContent = ok ? 'Copied. Paste it into a message, or read it out on the call.' : 'Copying is blocked here. Read the list out when you call.';
-  });
+    try { await navigator.clipboard.writeText(t); ok = true; } catch { const a = document.createElement('textarea'); a.value = t; a.style.cssText = 'position:fixed;opacity:0'; r.append(a); a.select(); try { ok = document.execCommand('copy'); } catch { ok = false; } a.remove(); }
+    part(r, 'copied').textContent = ok ? 'Copied. Paste it into a message, or read it out on the call.' : 'Copying is blocked here. Read the list out when you call.';
+  }));
 
   /* ---------- call card: one tap shows both numbers. Without dialog support the link goes to the numbers beside the map ---------- */
   const call = $('#call');
@@ -290,8 +365,9 @@
   hoursNow(); $$('[data-call]').forEach((a) => a.addEventListener('click', hoursNow)); window.shopHours = open;
 
   /* ---------- start ---------- */
-  calc(); measure(); mark(); seqs.day.f = calm.matches || scrollY > 40 ? 11.7 : 0; seqs.day.load();
-  if (!calm.matches && scrollY < 40) { setHour(H0); goal = H0; intro = performance.now() + 500; } else setHour(10.5);
+  calc(); measure(); mark(); seqs.day.f = calm.matches || scrollY > 40 ? 11.7 : 0;
+  if (!calm.matches && scrollY < 40) { setHour(H0); goal = H0; intro = Infinity; } else setHour(10.5);
+  lightUp();
   addEventListener('scroll', wake, { passive: true });
   let rw = 0; new ResizeObserver(() => { measure(); wake(); }).observe(document.body); addEventListener('resize', () => { if (innerWidth !== rw || wide.matches) { rw = innerWidth; measure(); wake(); } });
   [calm, wide, pin].forEach((m) => m.addEventListener('change', () => { $$('.facts li').forEach((l) => { l.style.opacity = ''; }); $$('.tags li').forEach((l) => { l.style.transform = ''; }); measure(); wake(); }));
